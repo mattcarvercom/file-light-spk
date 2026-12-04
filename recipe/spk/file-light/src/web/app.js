@@ -20,7 +20,7 @@
 
     // ---- follow the DSM window's colours ----------------------------------------------------------------------------
     // The page sits in a DSM window (same origin, so the window can be read). DSM's colours decide light or dark, not the browser's
-    // setting: a stock DSM window is white, a theme such as Arc Control restyles it, and the Dark Filter package inverts the whole
+    // setting: a stock DSM window is white, a theme can restyle it, and the Dark Filter package inverts the whole
     // desktop afterwards (its computed colours stay light, so this page stays light and the filter makes it dark like the rest).
     function parseRgb(str) {
         var m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:[ ,/]+([\d.]+%?))?/.exec(str || "");
