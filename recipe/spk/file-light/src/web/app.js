@@ -340,7 +340,7 @@
     t2.setAttribute("class", "t2"); t2.setAttribute("y", "15");
     svg.appendChild(gArcs); svg.appendChild(gGloss); svg.appendChild(hub); svg.appendChild(t1); svg.appendChild(t2);
 
-    var arcEls = {}, glossEls = {};
+    var arcEls = {}, glossEls = {}, nodeFill = {};   // nodeFill: ring colour per path, reused by the table as a legend
 
     function clearChart() {
         arcEls = {}; glossEls = {};
@@ -392,12 +392,14 @@
 
     function renderChart() {
         var arcs = [], seen = {};
+        nodeFill = {};
         layout(focus, 0, Math.PI * 2, 1, arcs);
         arcs.forEach(function (a) {
             var key = a.node.path;
             seen[key] = true;
             var d = arcPath(HUB + (a.depth - 1) * RING_W, HUB + a.depth * RING_W, a.a0, a.a1);
             var fill = color((a.a0 + a.a1) / 2, a.depth);
+            nodeFill[key] = fill;
             var p = arcEls[key], g = glossEls[key];
             if (!p) {
                 p = document.createElementNS(NS, "path");
@@ -453,6 +455,12 @@
         return out;
     }
 
+    // the ring colour of a row; rows too small or too deep for the chart take their nearest drawn ancestor's colour
+    function fillFor(node) {
+        for (var n = node; n && n !== focus; n = n.parent) { if (nodeFill[n.path]) { return nodeFill[n.path]; } }
+        return null;
+    }
+
     function cell(cls, text) {
         var td = document.createElement("td");
         td.className = cls;
@@ -482,6 +490,8 @@
             var chip = document.createElement("span");
             chip.className = "pct";
             chip.style.setProperty("--p", Math.min(100, pct).toFixed(1) + "%");
+            var fillColor = fillFor(node);
+            if (fillColor) { chip.style.setProperty("--c", fillColor); }
             chip.textContent = node.size === null ? "" : pctText(pct) + " %";
             box.appendChild(chip);
         }
