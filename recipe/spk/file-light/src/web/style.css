@@ -1,15 +1,27 @@
+/* Colours come from the DSM window this page sits in (app.js copies its background and text colour into --bg and --fg), never from the
+   browser's own dark setting: DSM themes and the Dark Filter package work on DSM's colours, and a page that disagrees with them looks wrong.
+   Everything else is mixed from those two. */
 :root {
-  color-scheme: light dark;
-  --bg: #ffffff; --chart-bg: #fafafa; --bar: #ebebeb; --fg: #2e3436; --muted: #77767b; --line: #dadada;
-  --hover: #f0f4fa; --sel: #dce8fa; --accent: #3584e4; --chip: #e6e6e6; --hub-hi: #ffffff; --hub-lo: #e9ecef;
+  color-scheme: light;
+  --bg: #ffffff; --fg: #414b55; --accent: #3584e4;
+  --muted: color-mix(in srgb, var(--fg) 58%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 16%, var(--bg));
+  --bar: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --chart-bg: color-mix(in srgb, var(--fg) 3%, var(--bg));
+  --hover: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  --sel: color-mix(in srgb, var(--accent) 24%, var(--bg));
+  --chip: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  --hub-hi: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --hub-lo: color-mix(in srgb, var(--fg) 14%, var(--bg));
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #242424; --chart-bg: #1e1e1e; --bar: #303030; --fg: #eeeeec; --muted: #9a9996; --line: #3d3d3d;
-          --hover: #2e3238; --sel: #26425f; --chip: #3a3a3a; --hub-hi: #34373b; --hub-lo: #1a1b1d; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --hub-hi: color-mix(in srgb, var(--fg) 10%, var(--bg));
+  --hub-lo: color-mix(in srgb, var(--bg) 70%, black);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
-  font: 13px/1.4 Cantarell, "Segoe UI", -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif; }
+  font: 13px/1.4 var(--font, Verdana, Arial, sans-serif); }
 body { display: flex; flex-direction: column; }
 svg.i { width: 20px; height: 20px; fill: currentColor; vertical-align: middle; flex: none; }
 
@@ -54,9 +66,16 @@ main { flex: 1; min-height: 0; display: flex; }
 #tree .exp:hover { background: rgba(127,127,127,.2); }
 #tree .exp svg.i { width: 18px; height: 18px; }
 #tree .exp.none { visibility: hidden; }
-#tree .pct { flex: none; width: 44px; height: 17px; line-height: 17px; text-align: center; font-size: 12px; border-radius: 3px;
-  background: linear-gradient(to right, var(--c, var(--accent)) var(--p, 0%), var(--chip) var(--p, 0%)); box-shadow: inset 0 0 0 1px var(--c, transparent); }
-@media (prefers-color-scheme: dark) { #tree .pct { text-shadow: 0 0 3px rgba(0,0,0,.85), 0 0 1px rgba(0,0,0,.9); } }
+#tree .pct { position: relative; isolation: isolate; flex: none; width: 44px; height: 17px; line-height: 17px; text-align: center; font-size: 12px;
+  border-radius: 3px; background: var(--chip); }
+#tree .pct::before, #tree .pct::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-radius: 3px; z-index: -1; }
+#tree .pct::before { width: var(--p, 0%); background: var(--c, var(--accent)); }                    /* the bar: the ring's colour */
+#tree .pct::after { right: 0; box-shadow: inset 0 0 0 1px var(--c, transparent); }                  /* outline: shows even at 0 % */
+/* under the Dark Filter's inversion, the ring colours are inverted back so the legend still matches the chart */
+:root[data-inverted] #tree .pct::before, :root[data-inverted] #tree .pct::after, :root[data-inverted] #gloss { filter: invert(1) hue-rotate(180deg); }
+:root[data-inverted] #arcs { filter: drop-shadow(0 3px 5px rgba(0,0,0,.30)) invert(1) hue-rotate(180deg); }   /* the hub and its text are left to follow the dark page */
+:root[data-inverted] #arcs path { stroke: #060606; }   /* seams in the colour the inverted page shows (the rings are inverted back, their stroke with them) */
+:root[data-theme="dark"] #tree .pct { text-shadow: 0 0 3px rgba(0,0,0,.85), 0 0 1px rgba(0,0,0,.9); }
 #tree td.sz, #tree td.ct, #tree td.md { color: var(--fg); }
 
 #chart-wrap { flex: 1 1 0; min-width: 200px; display: flex; align-items: center; justify-content: center; padding: 6px;
@@ -77,6 +96,7 @@ main { flex: 1; min-height: 0; display: flex; }
 
 footer { padding: 4px 12px; border-top: 1px solid var(--line); background: var(--bar); color: var(--muted); font-size: 12px; min-height: 26px; }
 footer.err { color: #c01c28; }
+:root[data-theme="dark"] footer.err { color: #ff7b72; }
 #tip { position: fixed; z-index: 10; pointer-events: none; max-width: 320px; padding: 6px 9px; border-radius: 6px;
   background: rgba(36,36,36,.94); color: #fff; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.3); word-break: break-all; }
 #tip .p { color: #bbb; }

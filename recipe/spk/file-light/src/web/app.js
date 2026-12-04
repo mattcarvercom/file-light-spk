@@ -18,6 +18,48 @@
     if (!token) { try { token = window.parent._S("SynoToken") || ""; } catch (e) { /* not inside DSM */ } }
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* srcdoc and similar */ }
 
+    // ---- follow the DSM window's colours ----------------------------------------------------------------------------
+    // The page sits in a DSM window (same origin, so the window can be read). DSM's colours decide light or dark, not the browser's
+    // setting: a stock DSM window is white, a theme such as Arc Control restyles it, and the Dark Filter package inverts the whole
+    // desktop afterwards (its computed colours stay light, so this page stays light and the filter makes it dark like the rest).
+    function parseRgb(str) {
+        var m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:[ ,/]+([\d.]+%?))?/.exec(str || "");
+        if (!m) { return null; }
+        var a = m[4] === undefined ? 1 : (m[4].slice(-1) === "%" ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+        return { r: +m[1], g: +m[2], b: +m[3], a: a };
+    }
+    function luminance(c) { return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255; }
+    var themeKey = "";
+    function followDsm() {
+        try {
+            var fe = window.frameElement, pw = window.parent;
+            if (!fe || !pw || pw === window) { return; }
+            var bg = null, el = fe.parentElement;
+            while (el && !bg) {
+                var c = parseRgb(pw.getComputedStyle(el).backgroundColor);
+                if (c && c.a >= 0.5) { bg = c; }
+                el = el.parentElement;
+            }
+            var cs = pw.getComputedStyle(fe.parentElement);
+            var fg = parseRgb(cs.color);
+            if (!bg || !fg) { return; }
+            // the Dark Filter package inverts the whole desktop with a CSS filter; the chart and the legend bars undo that for themselves
+            var inverted = /invert/.test(pw.getComputedStyle(pw.document.body).filter + pw.getComputedStyle(pw.document.documentElement).filter);
+            var key = [bg.r, bg.g, bg.b, fg.r, fg.g, fg.b, cs.fontFamily, inverted].join(",");
+            if (key === themeKey) { return; }
+            themeKey = key;
+            var root = document.documentElement;
+            root.style.setProperty("--bg", "rgb(" + bg.r + "," + bg.g + "," + bg.b + ")");
+            root.style.setProperty("--fg", "rgb(" + fg.r + "," + fg.g + "," + fg.b + ")");
+            if (cs.fontFamily) { root.style.setProperty("--font", cs.fontFamily); }
+            root.setAttribute("data-theme", luminance(bg) < 0.5 ? "dark" : "light");
+            if (inverted) { root.setAttribute("data-inverted", ""); } else { root.removeAttribute("data-inverted"); }
+        } catch (e) { /* not inside DSM: the light defaults stay */ }
+    }
+    followDsm();
+    setInterval(followDsm, 1500);
+    window.addEventListener("focus", followDsm);
+
     function store(key, value) { try { if (value === undefined) { return localStorage.getItem("file-light." + key); } localStorage.setItem("file-light." + key, value); } catch (e) { /* storage unavailable */ } return null; }
 
     // ---- request queue: newest request first, a few at a time, queued work can be dropped ----------------------
