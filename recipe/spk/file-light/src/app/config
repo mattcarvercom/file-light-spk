@@ -10,7 +10,12 @@
       "advanceGrantPrivilege": true,
       "depend": [],
       "allowMultiInstance": false,
-      "title": "File Light"
+      "allowStandalone": true,
+      "title": "File Light",
+      "loginStyle": {
+        "showAvatar": false,
+        "mainColor": "#2878E6"
+      }
     },
     "SYNO.SDS.FileLight.MainWindow": {
       "type": "lib",
