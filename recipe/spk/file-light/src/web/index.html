@@ -8,23 +8,30 @@
 </head>
 <body>
 <header>
+  <button id="back" class="icon" type="button" title="Up one level" aria-label="Up one level" data-icon="arrow_back"></button>
   <nav id="crumbs" aria-label="Location"></nav>
-  <div class="tools">
-    <span id="busy" class="busy" hidden>Scanning...</span>
-    <button id="refresh" type="button" title="Forget cached sizes and scan again">Rescan</button>
-  </div>
+  <button id="refresh" class="icon" type="button" title="Rescan" aria-label="Rescan" data-icon="refresh"></button>
 </header>
 <main>
-  <section id="chart-wrap">
-    <svg id="chart" viewBox="-250 -250 500 500" role="img" aria-label="Disk usage chart"></svg>
-    <div id="center"><div id="center-name"></div><div id="center-size"></div><div id="center-hint"></div></div>
+  <section id="tree">
+    <table>
+      <thead>
+        <tr>
+          <th data-sort="name" class="nm">Folder</th>
+          <th data-sort="size" class="sz">Size</th>
+          <th data-sort="count" class="ct">Contents</th>
+          <th data-sort="mtime" class="md">Modified</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
   </section>
-  <aside>
-    <div id="detail"><div class="muted">Point at a ring to see what it is. Click a folder to zoom in, click the middle to go back up.</div></div>
-    <table id="list"><tbody></tbody></table>
-  </aside>
+  <section id="chart-wrap">
+    <svg id="chart" viewBox="-250 -250 500 500" role="img" aria-label="Disk usage rings"></svg>
+  </section>
 </main>
 <footer id="status"></footer>
+<div id="tip" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

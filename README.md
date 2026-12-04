@@ -30,3 +30,5 @@ docker run --rm -v "$PWD:/spksrc" -w /spksrc/spk/file-light ghcr.io/synocommunit
 ## License
 
 MIT (see `LICENSE`).
+
+Icons: Material Icons by Google (Apache License 2.0), inlined in the page.
