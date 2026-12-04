@@ -385,9 +385,9 @@
     }
 
     function fadeIn(el) {
-        el.setAttribute("class", (el.getAttribute("class") || "") + " enter");
+        el.classList.add("enter");          // classList, not the class string: hover adds "hl" in between and would defeat a string replace
         void el.getBoundingClientRect();   // flush styles so the transition starts from opacity 0
-        requestAnimationFrame(function () { el.setAttribute("class", el.getAttribute("class").replace(" enter", "")); });
+        requestAnimationFrame(function () { el.classList.remove("enter"); });
     }
 
     function renderChart() {
