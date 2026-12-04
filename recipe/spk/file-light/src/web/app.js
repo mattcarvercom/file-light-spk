@@ -1,13 +1,13 @@
-// File Light: a disk usage sunburst for DSM, built only on File Station's own WebAPI.
+// File Light: a disk usage map for DSM, built only on File Station's own WebAPI.
 // Everything is read as the signed-in user (File Station checks each path against that user's permissions),
 // so the package needs no service, no root and no extra shared-folder grants.
 (function () {
     "use strict";
 
-    var RINGS = 4;            // rings drawn around the middle
-    var HUB = 58, RING_W = 46;
-    var MIN_SWEEP = 0.006;    // radians; thinner arcs are not drawn
-    var EXPAND_FRACTION = 0.01; // a folder is opened one level further only when it is at least this share of the focus
+    var RINGS = 4;               // rings drawn around the middle
+    var HUB = 48, RING_W = 48;   // the gradient in index.html repeats every RING_W and starts at HUB: keep them equal
+    var MIN_SWEEP = 0.006;       // radians; thinner arcs are not drawn
+    var EXPAND_FRACTION = 0.01;  // a folder is opened one level further only when it is at least this share of the focus
     var CONCURRENCY = 6;
     var PAGE = 1000;
 
@@ -18,17 +18,29 @@
     if (!token) { try { token = window.parent._S("SynoToken") || ""; } catch (e) { /* not inside DSM */ } }
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* srcdoc and similar */ }
 
-    // ---- request queue: newest request first, a few at a time ----------------------------------------------------
+    function store(key, value) { try { if (value === undefined) { return localStorage.getItem("file-light." + key); } localStorage.setItem("file-light." + key, value); } catch (e) { /* storage unavailable */ } return null; }
+
+    // ---- request queue: newest request first, a few at a time, queued work can be dropped ----------------------
+    var CANCELLED = new Error("cancelled");
+    CANCELLED.cancelled = true;
     var active = 0, waiting = [];
-    function pump() { while (active < CONCURRENCY && waiting.length) { waiting.shift()(); } }
+    function pump() { while (active < CONCURRENCY && waiting.length) { waiting.shift().run(); } }
     function limited(fn) {
         return new Promise(function (ok, fail) {
-            waiting.unshift(function () {
-                active++;
-                fn().then(ok, fail).then(function () { active--; pump(); });
+            waiting.unshift({
+                fail: fail,
+                run: function () {
+                    active++;
+                    fn().then(ok, fail).then(function () { active--; pump(); });
+                }
             });
             pump();
         });
+    }
+    function dropQueued() {
+        var w = waiting;
+        waiting = [];
+        w.forEach(function (x) { x.fail(CANCELLED); });
     }
 
     function api(name, version, method, params) {
@@ -50,18 +62,22 @@
 
     function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
 
+    // ---- scan bookkeeping ---------------------------------------------------------------------------------------
+    var focus = null, generation = 0, pending = 0, lastError = "";
+    var scanning = false, stopped = false, scanStart = 0, scanFolders = 0, scanItems = 0, scanMeasured = 0, summary = "";
+
     // ---- tree --------------------------------------------------------------------------------------------------------
     var nodes = {};
     var root;
     function makeRoot() {
         nodes = {};
-        root = { path: "", name: "All shared folders", isdir: true, size: null, kids: null, parent: null, items: 0, count: null, mtime: null };
+        root = { path: "", name: "All shared folders", isdir: true, size: null, kids: null, parent: null, items: 0, count: null, dirs: null, mtime: null };
         nodes[""] = root;
     }
     function child(parent, path, name, isdir, size) {
         var n = nodes[path];
         if (n) { return n; }
-        n = { path: path, name: name, isdir: isdir, size: isdir ? null : size, kids: null, parent: parent, items: 0, count: null, mtime: null };
+        n = { path: path, name: name, isdir: isdir, size: isdir ? null : size, kids: null, parent: parent, items: 0, count: null, dirs: null, mtime: null };
         nodes[path] = n;
         return n;
     }
@@ -98,6 +114,8 @@
             });
         } else {
             p = listAll(node.path).then(function (files) {
+                scanFolders++;
+                scanItems += files.length;
                 return files.map(function (f) {
                     var sz = f.additional && typeof f.additional.size === "number" ? f.additional.size : 0;
                     var c = child(node, f.path, f.name, !!f.isdir, sz);
@@ -118,9 +136,10 @@
     }
 
     function dirSize(path) {
+        var id = null;
         return limited(function () { return api("SYNO.FileStation.DirSize", 2, "start", { path: JSON.stringify([path]) }); })
             .then(function (s) {
-                var id = s.taskid;
+                id = s.taskid;
                 function poll(n) {
                     return limited(function () { return api("SYNO.FileStation.DirSize", 2, "status", { taskid: JSON.stringify(id) }); })
                         .then(function (st) {
@@ -129,10 +148,14 @@
                             return wait(n < 5 ? 150 : 600).then(function () { return poll(n + 1); });
                         });
                 }
-                return poll(0).then(function (st) {
-                    limited(function () { return api("SYNO.FileStation.DirSize", 2, "stop", { taskid: JSON.stringify(id) }); }).catch(function () { /* best effort */ });
-                    return st;
-                });
+                return poll(0);
+            })
+            .then(function (st) {
+                api("SYNO.FileStation.DirSize", 2, "stop", { taskid: JSON.stringify(id) }).catch(function () { /* best effort */ });
+                return st;
+            }, function (e) {
+                if (id) { api("SYNO.FileStation.DirSize", 2, "stop", { taskid: JSON.stringify(id) }).catch(function () { /* best effort */ }); }
+                throw e;
             });
     }
 
@@ -144,26 +167,29 @@
             p = ensureKids(root).then(function (kids) {
                 return Promise.all(kids.map(ensureSize)).then(function (sizes) {
                     root.count = kids.reduce(function (a, k) { return a + (k.count || 0); }, 0);
+                    root.dirs = kids.reduce(function (a, k) { return a + (k.dirs || 0); }, 0);
                     return sizes.reduce(function (a, b) { return a + b; }, 0);
                 });
             });
         } else {
-            p = dirSize(node.path).then(function (st) { node.count = (st.num_dir || 0) + (st.num_file || 0); return st.total_size; });
+            p = dirSize(node.path).then(function (st) {
+                node.count = (st.num_dir || 0) + (st.num_file || 0);
+                node.dirs = st.num_dir || 0;
+                return st.total_size;
+            });
         }
         sizePromises[node.path] = p.then(function (size) {
             node.size = size;
+            scanMeasured++;
             return size;
         }, function (e) {
             delete sizePromises[node.path];
-            node.failed = true;
             throw e;
         });
         return sizePromises[node.path];
     }
 
     // ---- scanning one focus -------------------------------------------------------------------------------------
-    var focus = null, generation = 0, pending = 0, lastError = "";
-
     var rafId = 0;
     function scheduleRender() {
         if (rafId) { return; }
@@ -172,9 +198,13 @@
 
     function track(promise) {
         pending++;
-        updateBusy();
-        return promise.then(function (v) { pending--; updateBusy(); scheduleRender(); return v; },
-            function (e) { pending--; lastError = e.message; updateBusy(); scheduleRender(); });
+        scheduleRender();
+        return promise.then(function (v) { pending--; scheduleRender(); return v; },
+            function (e) {
+                pending--;
+                if (!e.cancelled && !stopped) { lastError = e.message; }
+                scheduleRender();
+            });
     }
 
     function expand(node, depth, gen, focusSize) {
@@ -190,17 +220,59 @@
         });
     }
 
+    function secs() { return ((Date.now() - scanStart) / 1000).toFixed(1); }
+    function num(n) { return Number(n).toLocaleString("en-US"); }
+    function label(n) { return n === root ? "all shares" : n.name; }
+
+    function finish(gen) {
+        if (gen !== generation) { return; }   // superseded or stopped: that path already set the status
+        scanning = false;
+        if (focus.size === null) {
+            summary = "Could not scan " + label(focus) + (lastError ? ": " + lastError : "");
+        } else {
+            summary = "Scanned " + label(focus) + ": " + fmt(focus.size) + " in " + num(focus.count || 0) + " items" +
+                (focus.dirs !== null ? " (" + num(focus.dirs) + " folders)" : "") + ", took " + secs() + " s";
+        }
+        scheduleRender();
+    }
+
     function go(node) {
+        dropQueued();
+        stopped = false;
         focus = node;
         var gen = ++generation;
         lastError = "";
+        scanning = true; scanStart = Date.now(); scanFolders = 0; scanItems = 0; scanMeasured = 0; summary = "";
+        clearChart();
         render();
         track(ensureSize(node)).then(function () {
             if (gen !== generation) { return; }
             render();
-            var total = node.size || 0;
-            return expand(node, 1, gen, total);
-        });
+            return expand(node, 1, gen, node.size || 0);
+        }).then(function () { finish(gen); }, function () { finish(gen); });
+    }
+
+    function stopScan() {
+        stopped = true;
+        generation++;            // running expansions notice and stop starting new work
+        dropQueued();
+        if (scanning) {
+            scanning = false;
+            summary = "Stopped after " + secs() + " s: " + num(scanMeasured) + " folders measured, " + num(scanItems) + " items listed. Showing what was found so far.";
+        }
+        render();
+    }
+
+    function rescan() {
+        var path = focus ? focus.path : "";
+        kidPromises = {}; sizePromises = {}; expanded = {}; selected = null;
+        makeRoot();
+        if (path) {
+            // walk back down to the folder that was open
+            var parts = path.split("/").filter(Boolean), cur = root, acc = "";
+            parts.forEach(function (p) { acc += "/" + p; cur = child(cur, acc, p, true, null); });
+            go(cur);
+        } else { go(root); }
     }
 
     // ---- icons (Material Icons, Apache License 2.0, inlined so nothing is fetched) ---------------------------------------
@@ -229,6 +301,7 @@
     var rowsEl = document.getElementById("rows");
     var crumbs = document.getElementById("crumbs");
     var tip = document.getElementById("tip");
+    var refreshBtn = document.getElementById("refresh");
 
     function fmt(b) {
         if (b === null || b === undefined) { return "..."; }
@@ -238,7 +311,7 @@
     }
     function items(n) {
         if (n.count === null || n.count === undefined) { return n.isdir ? "..." : ""; }
-        return n.count + (n.count === 1 ? " item" : " items");
+        return num(n.count) + (n.count === 1 ? " item" : " items");
     }
     function ago(sec) {
         if (!sec) { return ""; }
@@ -252,10 +325,31 @@
     function pctText(n) { return n < 0.5 ? "0" : String(Math.round(n)); }
 
     // ---- chart --------------------------------------------------------------------------------------------------------
-    var arcEls = {}, rowEls = {};
+    // Arcs are kept between renders, keyed by path, so new ones can fade in and existing ones are only touched when they change.
+    var gArcs = document.createElementNS(NS, "g");
+    gArcs.setAttribute("id", "arcs");
+    var gGloss = document.createElementNS(NS, "g");
+    gGloss.setAttribute("id", "gloss");
+    var hub = document.createElementNS(NS, "circle");
+    hub.setAttribute("id", "hub");
+    hub.setAttribute("r", HUB - 3);
+    hub.addEventListener("click", function () { if (focus && focus.parent) { go(focus.parent); } });
+    var t1 = document.createElementNS(NS, "text");
+    t1.setAttribute("class", "t1"); t1.setAttribute("y", "-1");
+    var t2 = document.createElementNS(NS, "text");
+    t2.setAttribute("class", "t2"); t2.setAttribute("y", "15");
+    svg.appendChild(gArcs); svg.appendChild(gGloss); svg.appendChild(hub); svg.appendChild(t1); svg.appendChild(t2);
+
+    var arcEls = {}, glossEls = {};
+
+    function clearChart() {
+        arcEls = {}; glossEls = {};
+        while (gArcs.firstChild) { gArcs.removeChild(gArcs.firstChild); }
+        while (gGloss.firstChild) { gGloss.removeChild(gGloss.firstChild); }
+    }
 
     function hueAt(angle) { return (130 + 360 * angle / (Math.PI * 2)) % 360; }
-    function color(angleMid, depth) { return "hsl(" + hueAt(angleMid).toFixed(0) + ",68%," + Math.max(34, 62 - (depth - 1) * 7) + "%)"; }
+    function color(angleMid, depth) { return "hsl(" + hueAt(angleMid).toFixed(0) + ",70%," + Math.max(36, 60 - (depth - 1) * 6) + "%)"; }
 
     function polar(r, a) { return [Math.sin(a) * r, -Math.cos(a) * r]; }
     function arcPath(r0, r1, a0, a1) {
@@ -290,35 +384,53 @@
         });
     }
 
+    function fadeIn(el) {
+        el.setAttribute("class", (el.getAttribute("class") || "") + " enter");
+        void el.getBoundingClientRect();   // flush styles so the transition starts from opacity 0
+        requestAnimationFrame(function () { el.setAttribute("class", el.getAttribute("class").replace(" enter", "")); });
+    }
+
     function renderChart() {
-        while (svg.firstChild) { svg.removeChild(svg.firstChild); }
-        arcEls = {};
-        var arcs = [];
+        var arcs = [], seen = {};
         layout(focus, 0, Math.PI * 2, 1, arcs);
         arcs.forEach(function (a) {
-            var p = document.createElementNS(NS, "path");
-            p.setAttribute("d", arcPath(HUB + (a.depth - 1) * RING_W, HUB + a.depth * RING_W, a.a0, a.a1));
-            p.setAttribute("fill", color((a.a0 + a.a1) / 2, a.depth));
-            if (!a.node.isdir) { p.setAttribute("class", "file"); }
-            p.addEventListener("mouseenter", function (e) { setHover(a.node, e); });
-            p.addEventListener("mousemove", moveTip);
-            p.addEventListener("mouseleave", function () { setHover(null); });
-            p.addEventListener("click", function () { if (a.node.isdir) { go(a.node); } else { select(a.node); } });
-            arcEls[a.node.path] = p;
-            svg.appendChild(p);
+            var key = a.node.path;
+            seen[key] = true;
+            var d = arcPath(HUB + (a.depth - 1) * RING_W, HUB + a.depth * RING_W, a.a0, a.a1);
+            var fill = color((a.a0 + a.a1) / 2, a.depth);
+            var p = arcEls[key], g = glossEls[key];
+            if (!p) {
+                p = document.createElementNS(NS, "path");
+                g = document.createElementNS(NS, "path");
+                g.setAttribute("class", "gloss");
+                g.setAttribute("fill", "url(#shine)");
+                if (!a.node.isdir) { p.setAttribute("class", "file"); }
+                (function (node) {
+                    p.addEventListener("mouseenter", function (e) { setHover(node, e); });
+                    p.addEventListener("mousemove", moveTip);
+                    p.addEventListener("mouseleave", function () { setHover(null); });
+                    p.addEventListener("click", function () { if (node.isdir) { go(node); } else { select(node); } });
+                }(a.node));
+                p.setAttribute("d", d); g.setAttribute("d", d);
+                p.setAttribute("fill", fill);
+                p.__d = d; p.__f = fill;
+                gArcs.appendChild(p); gGloss.appendChild(g);
+                arcEls[key] = p; glossEls[key] = g;
+                fadeIn(p); fadeIn(g);
+                return;
+            }
+            if (p.__d !== d) { p.setAttribute("d", d); g.setAttribute("d", d); p.__d = d; }
+            if (p.__f !== fill) { p.setAttribute("fill", fill); p.__f = fill; }
         });
-        var hub = document.createElementNS(NS, "circle");
-        hub.setAttribute("id", "hub");
-        hub.setAttribute("r", HUB - 3);
-        if (focus.parent) {
-            hub.setAttribute("class", "up");
-            hub.addEventListener("click", function () { go(focus.parent); });
-        }
-        svg.appendChild(hub);
-        var t1 = document.createElementNS(NS, "text");
-        t1.setAttribute("class", "t1"); t1.setAttribute("y", "5");
+        Object.keys(arcEls).forEach(function (key) {
+            if (!seen[key]) {
+                gArcs.removeChild(arcEls[key]); gGloss.removeChild(glossEls[key]);
+                delete arcEls[key]; delete glossEls[key];
+            }
+        });
+        hub.setAttribute("class", focus.parent ? "up" : "");
         t1.textContent = fmt(focus.size);
-        svg.appendChild(t1);
+        t2.textContent = focus.count === null ? "" : num(focus.count) + " items";
     }
 
     // ---- tree table -----------------------------------------------------------------------------------------------
@@ -326,7 +438,7 @@
 
     function cmp(a, b) {
         var r;
-        if (sortKey === "name") { r = a.name.toLowerCase() < b.name.toLowerCase() ? -1 : (a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0); }
+        if (sortKey === "name") { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); r = x < y ? -1 : (x > y ? 1 : 0); }
         else if (sortKey === "count") { r = (a.count || 0) - (b.count || 0); }
         else if (sortKey === "mtime") { r = (a.mtime || 0) - (b.mtime || 0); }
         else { r = (a.size || 0) - (b.size || 0); }
@@ -347,6 +459,8 @@
         td.textContent = text;
         return td;
     }
+
+    var rowEls = {};
 
     function row(node, level, parentSize, isRoot) {
         var tr = document.createElement("tr");
@@ -400,14 +514,15 @@
         rowsEl.appendChild(frag);
         Array.prototype.forEach.call(document.querySelectorAll("#tree th"), function (th) {
             var k = th.getAttribute("data-sort");
-            th.className = th.className.replace(/ ?(sorted|asc)/g, "");
-            if (k === sortKey) { th.className += " sorted" + (sortAsc ? " asc" : ""); }
+            th.classList.toggle("sorted", k === sortKey);
+            th.classList.toggle("asc", k === sortKey && sortAsc);
         });
     }
 
     function toggle(node) {
         if (expanded[node.path]) { delete expanded[node.path]; renderTree(); return; }
         expanded[node.path] = true;
+        stopped = false;
         renderTree();
         track(ensureKids(node)).then(function () {
             if (!node.kids) { return; }
@@ -416,13 +531,88 @@
         });
     }
 
+    // sorting: click a column header; click again to reverse
     Array.prototype.forEach.call(document.querySelectorAll("#tree th"), function (th) {
         th.addEventListener("click", function () {
             var k = th.getAttribute("data-sort");
             if (sortKey === k) { sortAsc = !sortAsc; } else { sortKey = k; sortAsc = (k === "name"); }
+            store("sort", sortKey + (sortAsc ? ":asc" : ":desc"));
             renderTree();
         });
     });
+    (function () {
+        var saved = (store("sort") || "").split(":");
+        if (/^(name|size|count|mtime)$/.test(saved[0])) { sortKey = saved[0]; sortAsc = saved[1] === "asc"; }
+    }());
+
+    // column widths: drag the grip on the left edge of Size, Contents or Modified (the Folder column takes the rest)
+    var COLS = { sz: [82, 56], ct: [96, 56], md: [80, 56] };   // default width, minimum width
+    (function () {
+        var saved = {};
+        try { saved = JSON.parse(store("cols") || "{}"); } catch (e) { /* ignore */ }
+        Object.keys(COLS).forEach(function (k) {
+            var w = typeof saved[k] === "number" ? saved[k] : COLS[k][0];
+            document.getElementById("col-" + k).style.width = Math.max(COLS[k][1], Math.min(480, w)) + "px";
+        });
+        Array.prototype.forEach.call(document.querySelectorAll(".grip"), function (grip) {
+            var k = grip.getAttribute("data-col"), col = document.getElementById("col-" + k);
+            grip.addEventListener("click", function (e) { e.stopPropagation(); });   // never counts as a sort click
+            grip.addEventListener("pointerdown", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var startX = e.clientX, startW = parseFloat(col.style.width) || COLS[k][0];
+                grip.setPointerCapture(e.pointerId);
+                grip.classList.add("drag");
+                document.body.classList.add("dragging");
+                function move(ev) { col.style.width = Math.max(COLS[k][1], Math.min(480, startW + (startX - ev.clientX))) + "px"; }
+                function up() {
+                    grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
+                    grip.classList.remove("drag"); document.body.classList.remove("dragging");
+                    var out = {};
+                    Object.keys(COLS).forEach(function (c) { out[c] = parseFloat(document.getElementById("col-" + c).style.width); });
+                    store("cols", JSON.stringify(out));
+                }
+                grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
+            });
+            grip.addEventListener("dblclick", function (e) { e.stopPropagation(); col.style.width = COLS[k][0] + "px"; });
+        });
+    }());
+
+    // splitter: the table gets a share of the window, so both panels (and the SVG chart, which scales to fit) keep their proportions
+    (function () {
+        var main = document.querySelector("main"), tree = document.getElementById("tree"), split = document.getElementById("split");
+        var frac = parseFloat(store("split"));
+        if (!(frac > 0.2 && frac < 0.8)) { frac = 0.52; }
+        function apply() { tree.style.flexBasis = (frac * 100).toFixed(2) + "%"; }
+        function clamp(f) {
+            var w = main.clientWidth || 1;
+            return Math.max(300 / w, Math.min(1 - 240 / w, f));
+        }
+        apply();
+        split.addEventListener("pointerdown", function (e) {
+            e.preventDefault();
+            split.setPointerCapture(e.pointerId);
+            split.classList.add("drag");
+            document.body.classList.add("dragging");
+            function move(ev) {
+                var r = main.getBoundingClientRect();
+                frac = clamp((ev.clientX - r.left) / r.width);
+                apply();
+            }
+            function up() {
+                split.removeEventListener("pointermove", move); split.removeEventListener("pointerup", up); split.removeEventListener("pointercancel", up);
+                split.classList.remove("drag"); document.body.classList.remove("dragging");
+                store("split", String(frac));
+            }
+            split.addEventListener("pointermove", move); split.addEventListener("pointerup", up); split.addEventListener("pointercancel", up);
+        });
+        split.addEventListener("dblclick", function () { frac = 0.52; apply(); store("split", String(frac)); });
+        split.addEventListener("keydown", function (e) {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") { return; }
+            e.preventDefault();
+            frac = clamp(frac + (e.key === "ArrowRight" ? 0.02 : -0.02));
+            apply(); store("split", String(frac));
+        });
+    }());
 
     // ---- selection, hover, tooltip ------------------------------------------------------------------------------
     var hovered = null;
@@ -449,8 +639,8 @@
     }
     function moveTip(e) {
         var x = e.clientX + 14, y = e.clientY + 14;
-        tip.style.left = Math.min(x, window.innerWidth - tip.offsetWidth - 8) + "px";
-        tip.style.top = Math.min(y, window.innerHeight - tip.offsetHeight - 8) + "px";
+        tip.style.left = Math.max(0, Math.min(x, window.innerWidth - tip.offsetWidth - 8)) + "px";
+        tip.style.top = Math.max(0, Math.min(y, window.innerHeight - tip.offsetHeight - 8)) + "px";
     }
     function select(node) {
         selected = node;
@@ -470,14 +660,28 @@
                 s.appendChild(icon("chevron_right"));
                 crumbs.appendChild(s);
             }
-            var label = n === root ? "Shares" : n.name;
             var el = document.createElement(n === focus ? "span" : "button");
             if (n === focus) { el.className = "here"; } else { el.type = "button"; el.addEventListener("click", function () { go(n); }); }
             if (n === root) { el.appendChild(icon("home")); }
-            el.appendChild(document.createTextNode(label));
+            el.appendChild(document.createTextNode(n === root ? "Shares" : n.name));
             crumbs.appendChild(el);
         });
         document.getElementById("back").disabled = !focus.parent;
+    }
+
+    function isBusy() { return scanning || (pending > 0 && !stopped); }
+
+    var statusEl = document.getElementById("status");
+    var ticker = 0;
+    function renderStatus() {
+        statusEl.className = lastError ? "err" : "";
+        if (isBusy()) {
+            statusEl.textContent = "Scanning " + label(focus) + "... " + num(scanMeasured) + " folders measured, " + num(scanItems) + " items listed (" + secs() + " s)";
+        } else if (lastError && !summary) {
+            statusEl.textContent = lastError;
+        } else {
+            statusEl.textContent = summary;
+        }
     }
 
     function render() {
@@ -485,25 +689,18 @@
         renderChart();
         renderTree();
         renderCrumbs();
-        var st = document.getElementById("status");
-        st.className = lastError ? "err" : "";
-        st.textContent = lastError ? lastError : (pending ? "Measuring " + pending + " folder" + (pending === 1 ? "" : "s") + "..." : (focus.kids ? "Done" : ""));
+        var busy = isBusy();
+        refreshBtn.classList.toggle("spin", busy);
+        var label2 = busy ? "Stop scanning" : "Rescan";
+        refreshBtn.title = label2;
+        refreshBtn.setAttribute("aria-label", label2);
+        if (busy && !ticker) { ticker = setInterval(renderStatus, 200); }
+        if (!busy && ticker) { clearInterval(ticker); ticker = 0; }
+        renderStatus();
     }
 
-    function updateBusy() { /* progress shows in the status bar */ }
-
     document.getElementById("back").addEventListener("click", function () { if (focus.parent) { go(focus.parent); } });
-    document.getElementById("refresh").addEventListener("click", function () {
-        var path = focus ? focus.path : "";
-        kidPromises = {}; sizePromises = {}; expanded = {}; selected = null;
-        makeRoot();
-        if (path) {
-            // walk back down to the folder that was open
-            var parts = path.split("/").filter(Boolean), cur = root, acc = "";
-            parts.forEach(function (p) { acc += "/" + p; cur = child(cur, acc, p, true, null); });
-            go(cur);
-        } else { go(root); }
-    });
+    refreshBtn.addEventListener("click", function () { if (isBusy()) { stopScan(); } else { rescan(); } });
 
     makeRoot();
     go(root);

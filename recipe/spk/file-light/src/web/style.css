@@ -1,11 +1,11 @@
 :root {
   color-scheme: light dark;
   --bg: #ffffff; --chart-bg: #fafafa; --bar: #ebebeb; --fg: #2e3436; --muted: #77767b; --line: #dadada;
-  --hover: #f0f4fa; --sel: #dce8fa; --accent: #3584e4; --chip: #e6e6e6;
+  --hover: #f0f4fa; --sel: #dce8fa; --accent: #3584e4; --chip: #e6e6e6; --hub-hi: #ffffff; --hub-lo: #e9ecef;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #242424; --chart-bg: #1e1e1e; --bar: #303030; --fg: #eeeeec; --muted: #9a9996; --line: #3d3d3d;
-          --hover: #2e3238; --sel: #26425f; --chip: #3a3a3a; }
+          --hover: #2e3238; --sel: #26425f; --chip: #3a3a3a; --hub-hi: #34373b; --hub-lo: #1a1b1d; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
@@ -28,15 +28,19 @@ button.icon:disabled { opacity: .35; cursor: default; }
 #crumbs svg.i { width: 18px; height: 18px; }
 
 main { flex: 1; min-height: 0; display: flex; }
-#tree { flex: 1 1 52%; min-width: 300px; overflow: auto; background: var(--bg); }
+#tree { flex: 0 0 52%; min-width: 280px; overflow: auto; background: var(--bg); }
 #tree table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 #tree th { position: sticky; top: 0; z-index: 1; background: var(--bg); text-align: left; font-weight: 700; font-size: 12px;
   color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; user-select: none; white-space: nowrap; }
-#tree th.sorted::after { content: " \25BE"; }
-#tree th.sorted.asc::after { content: " \25B4"; }
-#tree th.sz, #tree td.sz { width: 82px; text-align: right; }
-#tree th.ct, #tree td.ct { width: 92px; text-align: right; }
-#tree th.md, #tree td.md { width: 76px; text-align: right; }
+#tree th:hover { color: var(--fg); background: var(--hover); }
+#tree th.sorted { color: var(--fg); }
+#tree th.sorted .lbl::after { content: " \25BE"; }
+#tree th.sorted.asc .lbl::after { content: " \25B4"; }
+#tree th .grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 2; }
+#tree th .grip::after { content: ""; position: absolute; left: 4px; top: 7px; bottom: 7px; width: 1px; background: var(--line); }
+#tree th .grip:hover::after, #tree th .grip.drag::after { background: var(--accent); width: 2px; left: 3px; }
+#tree th.sz, #tree td.sz, #tree th.ct, #tree td.ct, #tree th.md, #tree td.md { text-align: right; }
+#tree th.nm { padding-left: 30px; }
 #tree td { padding: 3px 8px; white-space: nowrap; }
 #tree td.nm { overflow: hidden; text-overflow: ellipsis; }
 #tree td.nm > div { display: flex; align-items: center; gap: 4px; }
@@ -55,16 +59,20 @@ main { flex: 1; min-height: 0; display: flex; }
 #tree .pct b { font-weight: 400; mix-blend-mode: normal; }
 #tree td.sz, #tree td.ct, #tree td.md { color: var(--fg); }
 
-#chart-wrap { flex: 1 1 48%; min-width: 260px; display: flex; align-items: center; justify-content: center; padding: 6px;
-  background: var(--chart-bg); border-left: 1px solid var(--line); }
+#chart-wrap { flex: 1 1 0; min-width: 240px; display: flex; align-items: center; justify-content: center; padding: 6px;
+  background: var(--chart-bg); }
 #chart { width: 100%; height: 100%; max-height: 100%; }
-#chart path { stroke: var(--chart-bg); stroke-width: 1.2; cursor: pointer; transition: filter .08s; }
+#arcs { filter: drop-shadow(0 3px 5px rgba(0,0,0,.30)); }
+#chart path { stroke: var(--chart-bg); stroke-width: 1.1; cursor: pointer; opacity: 1; transition: opacity .45s ease-out, filter .08s; }
+#chart path.enter { opacity: 0; }
+#chart path.gloss { pointer-events: none; stroke: none; }
 #chart path.file { cursor: default; }
-#chart path.hl { filter: brightness(1.22) saturate(1.15); }
-#chart circle#hub { fill: var(--chart-bg); cursor: default; }
+#chart path.hl { filter: brightness(1.2) saturate(1.15); }
+#chart circle#hub { fill: url(#hubfill); stroke: var(--line); stroke-width: .8; cursor: default; }
 #chart circle#hub.up { cursor: pointer; }
+#chart circle#hub.up:hover { stroke: var(--accent); }
 #chart text { fill: var(--fg); text-anchor: middle; pointer-events: none; }
-#chart text.t1 { font-size: 15px; }
+#chart text.t1 { font-size: 17px; font-weight: 600; }
 #chart text.t2 { font-size: 11px; fill: var(--muted); }
 
 footer { padding: 4px 12px; border-top: 1px solid var(--line); background: var(--bar); color: var(--muted); font-size: 12px; min-height: 26px; }
@@ -72,4 +80,20 @@ footer.err { color: #c01c28; }
 #tip { position: fixed; z-index: 10; pointer-events: none; max-width: 320px; padding: 6px 9px; border-radius: 6px;
   background: rgba(36,36,36,.94); color: #fff; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.3); word-break: break-all; }
 #tip .p { color: #bbb; }
-@media (max-width: 700px) { main { flex-direction: column; } #chart-wrap { border-left: 0; border-top: 1px solid var(--line); } }
+@media (max-width: 700px) { main { flex-direction: column; } #chart-wrap { border-top: 1px solid var(--line); } }
+
+/* splitter between the table and the chart */
+#split { flex: none; width: 7px; margin: 0 -3px; z-index: 3; cursor: col-resize; position: relative; touch-action: none; }
+#split::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+#split:hover::after, #split.drag::after, #split:focus-visible::after { background: var(--accent); width: 3px; left: 2px; }
+body.dragging { cursor: col-resize; user-select: none; }
+body.dragging #chart-wrap, body.dragging #tree { pointer-events: none; }
+@media (max-width: 700px) { #split { display: none; } #tree { flex: 1 1 50%; } }
+
+/* rescan icon: spins while a scan runs, click again to stop */
+@keyframes fl-spin { to { transform: rotate(-360deg); } }
+button.icon.spin svg { animation: fl-spin .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  button.icon.spin svg { animation-duration: 3s; }
+  #chart path { transition: none; }
+}
