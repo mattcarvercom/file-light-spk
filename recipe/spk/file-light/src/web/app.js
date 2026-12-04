@@ -71,13 +71,13 @@
     var root;
     function makeRoot() {
         nodes = {};
-        root = { path: "", name: "All shared folders", isdir: true, size: null, kids: null, parent: null, items: 0, count: null, dirs: null, mtime: null };
+        root = { path: "", name: "All shared folders", isdir: true, size: null, kids: null, parent: null, items: 0, count: null, dirs: null, mtime: null, real: null };
         nodes[""] = root;
     }
     function child(parent, path, name, isdir, size) {
         var n = nodes[path];
         if (n) { return n; }
-        n = { path: path, name: name, isdir: isdir, size: isdir ? null : size, kids: null, parent: parent, items: 0, count: null, dirs: null, mtime: null };
+        n = { path: path, name: name, isdir: isdir, size: isdir ? null : size, kids: null, parent: parent, items: 0, count: null, dirs: null, mtime: null, real: null };
         nodes[path] = n;
         return n;
     }
@@ -89,7 +89,7 @@
         function page(offset) {
             return limited(function () {
                 return api("SYNO.FileStation.List", 2, "list", {
-                    folder_path: path, additional: JSON.stringify(["size", "time"]), limit: String(PAGE), offset: String(offset)
+                    folder_path: path, additional: JSON.stringify(["size", "time", "real_path"]), limit: String(PAGE), offset: String(offset)
                 });
             }).then(function (d) {
                 var files = d.files || [];
@@ -105,10 +105,11 @@
         if (kidPromises[node.path]) { return kidPromises[node.path]; }
         var p;
         if (node === root) {
-            p = limited(function () { return api("SYNO.FileStation.List", 2, "list_share", { limit: "1000", additional: JSON.stringify(["time"]) }); }).then(function (d) {
+            p = limited(function () { return api("SYNO.FileStation.List", 2, "list_share", { limit: "1000", additional: JSON.stringify(["time", "real_path"]) }); }).then(function (d) {
                 return (d.shares || []).map(function (s) {
                     var c = child(root, s.path, s.name, true, null);
                     c.mtime = s.additional && s.additional.time ? s.additional.time.mtime : null;
+                    c.real = s.additional ? s.additional.real_path || null : null;
                     return c;
                 });
             });
@@ -120,6 +121,7 @@
                     var sz = f.additional && typeof f.additional.size === "number" ? f.additional.size : 0;
                     var c = child(node, f.path, f.name, !!f.isdir, sz);
                     c.mtime = f.additional && f.additional.time ? f.additional.time.mtime : null;
+                    c.real = f.additional ? f.additional.real_path || null : null;
                     return c;
                 });
             });
@@ -334,6 +336,7 @@
     hub.setAttribute("id", "hub");
     hub.setAttribute("r", HUB - 3);
     hub.addEventListener("click", function () { if (focus && focus.parent) { go(focus.parent); } });
+    hub.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, focus, true); });
     var t1 = document.createElementNS(NS, "text");
     t1.setAttribute("class", "t1"); t1.setAttribute("y", "-1");
     var t2 = document.createElementNS(NS, "text");
@@ -412,6 +415,7 @@
                     p.addEventListener("mousemove", moveTip);
                     p.addEventListener("mouseleave", function () { setHover(null); });
                     p.addEventListener("click", function () { if (node.isdir) { go(node); } else { select(node); } });
+                    p.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, node, false); });
                 }(a.node));
                 p.setAttribute("d", d); g.setAttribute("d", d);
                 p.setAttribute("fill", fill);
@@ -506,6 +510,7 @@
         tr.appendChild(cell("ct", items(node)));
         tr.appendChild(cell("md", ago(node.mtime)));
         tr.addEventListener("click", function () { select(node); });
+        tr.addEventListener("contextmenu", function (e) { e.preventDefault(); select(node); showMenu(e, node, isRoot); });
         tr.addEventListener("dblclick", function () { if (node.isdir && !isRoot) { go(node); } });
         tr.addEventListener("mouseenter", function (e) { setHover(node, e, true); });
         tr.addEventListener("mouseleave", function () { setHover(null); });
@@ -658,6 +663,93 @@
         if (rowEls[node.path]) { rowEls[node.path].classList.add("sel"); }
     }
 
+    // ---- right-click menu ---------------------------------------------------------------------------------------
+    // Deliberately read-only: nothing here changes a file. Deleting stays in File Station, which asks for its own confirmation.
+    var menuEl = document.getElementById("menu");
+    var flashMsg = "", flashTimer = 0;
+
+    function flash(msg) {
+        flashMsg = msg;
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(function () { flashMsg = ""; renderStatus(); }, 3000);
+        renderStatus();
+    }
+
+    function copyText(text) {
+        function fallback() {
+            var ta = document.createElement("textarea");
+            ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+            document.body.appendChild(ta); ta.select();
+            var ok = false;
+            try { ok = document.execCommand("copy"); } catch (e) { /* blocked */ }
+            document.body.removeChild(ta);
+            flash(ok ? "Copied " + text : "Could not copy to the clipboard");
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(text).then(function () { flash("Copied " + text); }, fallback);
+        } else { fallback(); }
+    }
+
+    function openInFileStation(node) {
+        var dir = node.isdir ? node.path : node.path.replace(/\/[^\/]*$/, "") || "/";
+        try {
+            window.parent.SYNO.SDS.AppLaunch("SYNO.SDS.App.FileStation3.Instance", { launchParam: { openDir: dir } });
+            flash("Opened " + dir + " in File Station");
+        } catch (e) { flash("File Station could not be opened from here"); }
+    }
+
+    function hideMenu() { menuEl.hidden = true; while (menuEl.firstChild) { menuEl.removeChild(menuEl.firstChild); } }
+
+    function showMenu(e, node, atFocus) {
+        hideMenu();
+        setHover(null);
+        var entries = [];
+        if (node === root && atFocus) { entries.push({ label: "All shared folders", head: true }); }
+        else { entries.push({ label: node.name + (node.isdir ? "/" : ""), head: true }); }
+        if (atFocus) {
+            if (focus.parent) { entries.push({ label: "Up one level", run: function () { go(focus.parent); } }); }
+        } else if (node.isdir) {
+            entries.push({ label: "Zoom in", run: function () { go(node); } });
+            entries.push({ label: expanded[node.path] ? "Collapse" : "Expand", run: function () { toggle(node); } });
+        }
+        if (node !== root) {
+            entries.push({ sep: true });
+            entries.push({ label: "Open in File Station", run: function () { openInFileStation(node); } });
+            entries.push({ label: "Copy path", run: function () { copyText(node.path); } });
+            if (node.real) { entries.push({ label: "Copy full path (" + node.real.split("/")[1] + ")", run: function () { copyText(node.real); } }); }
+        }
+        entries.forEach(function (en) {
+            var el;
+            if (en.sep) { el = document.createElement("div"); el.className = "sep"; el.setAttribute("role", "separator"); }
+            else if (en.head) { el = document.createElement("div"); el.className = "head"; el.textContent = en.label; }
+            else {
+                el = document.createElement("button");
+                el.type = "button"; el.setAttribute("role", "menuitem"); el.textContent = en.label;
+                el.addEventListener("click", function () { hideMenu(); en.run(); });
+            }
+            menuEl.appendChild(el);
+        });
+        menuEl.hidden = false;
+        menuEl.style.left = Math.max(0, Math.min(e.clientX, window.innerWidth - menuEl.offsetWidth - 4)) + "px";
+        menuEl.style.top = Math.max(0, Math.min(e.clientY, window.innerHeight - menuEl.offsetHeight - 4)) + "px";
+        var first = menuEl.querySelector("button");
+        if (first) { first.focus(); }
+    }
+
+    document.addEventListener("pointerdown", function (e) { if (!menuEl.hidden && !menuEl.contains(e.target)) { hideMenu(); } });
+    window.addEventListener("blur", hideMenu);
+    window.addEventListener("resize", hideMenu);
+    document.addEventListener("scroll", hideMenu, true);
+    document.addEventListener("keydown", function (e) {
+        if (menuEl.hidden) { return; }
+        var btns = Array.prototype.slice.call(menuEl.querySelectorAll("button")), i = btns.indexOf(document.activeElement);
+        if (e.key === "Escape") { hideMenu(); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); btns[(i + 1) % btns.length].focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); btns[(i - 1 + btns.length) % btns.length].focus(); }
+    });
+    // the page's own menu replaces the browser's, except on text fields and the empty parts of the page
+    document.addEventListener("contextmenu", function (e) { if (!menuEl.hidden || e.target.closest("#tree, #chart")) { e.preventDefault(); } });
+
     // ---- header and status --------------------------------------------------------------------------------------
     function renderCrumbs() {
         var chain = [];
@@ -685,7 +777,9 @@
     var ticker = 0;
     function renderStatus() {
         statusEl.className = lastError ? "err" : "";
-        if (isBusy()) {
+        if (flashMsg) {
+            statusEl.textContent = flashMsg;
+        } else if (isBusy()) {
             statusEl.textContent = "Scanning " + label(focus) + "... " + num(scanMeasured) + " folders measured, " + num(scanItems) + " items listed (" + secs() + " s)";
         } else if (lastError && !summary) {
             statusEl.textContent = lastError;
