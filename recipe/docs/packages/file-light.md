@@ -25,7 +25,7 @@ Open **File Light** from the DSM main menu.
 - **Rescan or stop:** the refresh icon spins while scanning; click it again to stop and keep what was found.
 - The status bar shows progress while scanning (folders measured, items listed, time) and the totals when finished.
 
-The page takes its colors, text color and font from the DSM window it sits in, not from the browser's dark setting, so a light DSM stays light and themes that restyle DSM windows are followed. With the Dark Filter package it darkens with the rest of DSM and the rings keep their colors.
+The page takes its colors, text color and font from the DSM window it sits in, not from the browser's dark setting, so a light DSM stays light and themes that restyle DSM windows are followed.
 
 ## How it works
 
