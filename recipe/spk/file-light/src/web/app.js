@@ -106,12 +106,17 @@
         var p;
         if (node === root) {
             p = limited(function () { return api("SYNO.FileStation.List", 2, "list_share", { limit: "1000", additional: JSON.stringify(["time", "real_path"]) }); }).then(function (d) {
-                return (d.shares || []).map(function (s) {
+                var shares = (d.shares || []).map(function (s) {
                     var c = child(root, s.path, s.name, true, null);
                     c.mtime = s.additional && s.additional.time ? s.additional.time.mtime : null;
                     c.real = s.additional ? s.additional.real_path || null : null;
                     return c;
                 });
+                // a share whose folder lies inside another share (home inside homes) holds the same bytes: keep it listed, count it once
+                shares.forEach(function (c) {
+                    c.nested = !!c.real && shares.some(function (o) { return o !== c && o.real && c.real.indexOf(o.real + "/") === 0; });
+                });
+                return shares;
             });
         } else {
             p = listAll(node.path).then(function (files) {
@@ -167,10 +172,11 @@
         var p;
         if (node === root) {
             p = ensureKids(root).then(function (kids) {
-                return Promise.all(kids.map(ensureSize)).then(function (sizes) {
-                    root.count = kids.reduce(function (a, k) { return a + (k.count || 0); }, 0);
-                    root.dirs = kids.reduce(function (a, k) { return a + (k.dirs || 0); }, 0);
-                    return sizes.reduce(function (a, b) { return a + b; }, 0);
+                return Promise.all(kids.map(ensureSize)).then(function () {
+                    var own = kids.filter(function (k) { return !k.nested; });
+                    root.count = own.reduce(function (a, k) { return a + (k.count || 0); }, 0);
+                    root.dirs = own.reduce(function (a, k) { return a + (k.dirs || 0); }, 0);
+                    return own.reduce(function (a, k) { return a + k.size; }, 0);
                 });
             });
         } else {
@@ -224,7 +230,11 @@
 
     function secs() { return ((Date.now() - scanStart) / 1000).toFixed(1); }
     function num(n) { return Number(n).toLocaleString("en-US"); }
-    function label(n) { return n === root ? "all shares" : n.name; }
+    function label(n) {
+        if (n !== root) { return n.name; }
+        var c = root.kids ? root.kids.length : 0;
+        return c ? c + " shared folder" + (c === 1 ? "" : "s") : "shared folders";
+    }
 
     function finish(gen) {
         if (gen !== generation) { return; }   // superseded or stopped: that path already set the status
@@ -336,7 +346,7 @@
     hub.setAttribute("id", "hub");
     hub.setAttribute("r", HUB - 3);
     hub.addEventListener("click", function () { if (focus && focus.parent) { go(focus.parent); } });
-    hub.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, focus, true); });
+    hub.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, focus); });
     var t1 = document.createElementNS(NS, "text");
     t1.setAttribute("class", "t1"); t1.setAttribute("y", "-1");
     var t2 = document.createElementNS(NS, "text");
@@ -366,7 +376,7 @@
     }
 
     function sortedBySize(node) {
-        return (node.kids || []).filter(function (k) { return k.size !== null && k.size > 0; })
+        return (node.kids || []).filter(function (k) { return k.size !== null && k.size > 0 && !k.nested; })
             .sort(function (a, b) { return b.size - a.size; });
     }
 
@@ -415,7 +425,7 @@
                     p.addEventListener("mousemove", moveTip);
                     p.addEventListener("mouseleave", function () { setHover(null); });
                     p.addEventListener("click", function () { if (node.isdir) { go(node); } else { select(node); } });
-                    p.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, node, false); });
+                    p.addEventListener("contextmenu", function (e) { e.preventDefault(); showMenu(e, node); });
                 }(a.node));
                 p.setAttribute("d", d); g.setAttribute("d", d);
                 p.setAttribute("fill", fill);
@@ -510,7 +520,7 @@
         tr.appendChild(cell("ct", items(node)));
         tr.appendChild(cell("md", ago(node.mtime)));
         tr.addEventListener("click", function () { select(node); });
-        tr.addEventListener("contextmenu", function (e) { e.preventDefault(); select(node); showMenu(e, node, isRoot); });
+        tr.addEventListener("contextmenu", function (e) { e.preventDefault(); select(node); showMenu(e, node); });
         tr.addEventListener("dblclick", function () { if (node.isdir && !isRoot) { go(node); } });
         tr.addEventListener("mouseenter", function (e) { setHover(node, e, true); });
         tr.addEventListener("mouseleave", function () { setHover(null); });
@@ -561,7 +571,7 @@
     }());
 
     // column widths: drag the grip on the left edge of Size, Contents or Modified (the Folder column takes the rest)
-    var COLS = { sz: [82, 56], ct: [96, 56], md: [80, 56] };   // default width, minimum width
+    var COLS = { sz: [66, 50], ct: [82, 50], md: [70, 50] };   // default width, minimum width
     (function () {
         var saved = {};
         try { saved = JSON.parse(store("cols") || "{}"); } catch (e) { /* ignore */ }
@@ -600,7 +610,7 @@
         function apply() { tree.style.flexBasis = (frac * 100).toFixed(2) + "%"; }
         function clamp(f) {
             var w = main.clientWidth || 1;
-            return Math.max(300 / w, Math.min(1 - 240 / w, f));
+            return Math.max(300 / w, Math.min(1 - 200 / w, f));
         }
         apply();
         split.addEventListener("pointerdown", function (e) {
@@ -700,24 +710,16 @@
 
     function hideMenu() { menuEl.hidden = true; while (menuEl.firstChild) { menuEl.removeChild(menuEl.firstChild); } }
 
-    function showMenu(e, node, atFocus) {
+    function showMenu(e, node) {
         hideMenu();
         setHover(null);
-        var entries = [];
-        if (node === root && atFocus) { entries.push({ label: "All shared folders", head: true }); }
-        else { entries.push({ label: node.name + (node.isdir ? "/" : ""), head: true }); }
-        if (atFocus) {
-            if (focus.parent) { entries.push({ label: "Up one level", run: function () { go(focus.parent); } }); }
-        } else if (node.isdir) {
-            entries.push({ label: "Zoom in", run: function () { go(node); } });
-            entries.push({ label: expanded[node.path] ? "Collapse" : "Expand", run: function () { toggle(node); } });
-        }
-        if (node !== root) {
-            entries.push({ sep: true });
-            entries.push({ label: "Open in File Station", run: function () { openInFileStation(node); } });
-            entries.push({ label: "Copy path", run: function () { copyText(node.path); } });
-            if (node.real) { entries.push({ label: "Copy full path (" + node.real.split("/")[1] + ")", run: function () { copyText(node.real); } }); }
-        }
+        if (node === root) { return; }   // nothing to offer on the "all shared folders" row
+        var entries = [
+            { label: node.name + (node.isdir ? "/" : ""), head: true },
+            { label: "Open in File Station", run: function () { openInFileStation(node); } },
+            { label: "Copy path", run: function () { copyText(node.path); } }
+        ];
+        if (node.real) { entries.push({ label: "Copy full path (" + node.real.split("/")[1] + ")", run: function () { copyText(node.real); } }); }
         entries.forEach(function (en) {
             var el;
             if (en.sep) { el = document.createElement("div"); el.className = "sep"; el.setAttribute("role", "separator"); }

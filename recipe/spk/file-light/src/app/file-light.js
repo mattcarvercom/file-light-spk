@@ -14,7 +14,7 @@ Ext.define("SYNO.SDS.FileLight.MainWindow", {
         // DSM's sync token travels in the URL fragment: never sent to a server, removed from the address by the page.
         var token = _S("SynoToken") || "";
         this.callParent([Ext.apply({
-            width: 880, height: 600, minWidth: 560, minHeight: 380,
+            width: 820, height: 560, minWidth: 460, minHeight: 320,
             layout: "fit",
             items: [{
                 xtype: "box",
