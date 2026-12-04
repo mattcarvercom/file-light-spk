@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Light</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav id="crumbs" aria-label="Location"></nav>
+  <div class="tools">
+    <span id="busy" class="busy" hidden>Scanning...</span>
+    <button id="refresh" type="button" title="Forget cached sizes and scan again">Rescan</button>
+  </div>
+</header>
+<main>
+  <section id="chart-wrap">
+    <svg id="chart" viewBox="-250 -250 500 500" role="img" aria-label="Disk usage chart"></svg>
+    <div id="center"><div id="center-name"></div><div id="center-size"></div><div id="center-hint"></div></div>
+  </section>
+  <aside>
+    <div id="detail"><div class="muted">Point at a ring to see what it is. Click a folder to zoom in, click the middle to go back up.</div></div>
+    <table id="list"><tbody></tbody></table>
+  </aside>
+</main>
+<footer id="status"></footer>
+<script src="app.js"></script>
+</body>
+</html>

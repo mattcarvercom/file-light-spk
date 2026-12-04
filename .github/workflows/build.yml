@@ -1,0 +1,85 @@
+name: build
+
+# Runs the tests, then builds the SPK with SynoCommunity's own spksrc toolchain from the recipe in recipe/ (the same
+# files that are proposed upstream). Pushing a tag like v0.1.0-1 (= SPK_VERS-SPK_REV in
+# recipe/spk/file-light/Makefile) also publishes a GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # spksrc commit the recipe is built against (a SynoCommunity/spksrc master commit)
+  SPKSRC_REF: 4ecb4ba938ce05b3632779f99b6b301c6cadaeea
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Syntax check (Node 22)
+        run: docker run --rm -v "$PWD:/w" -w /w node:22-bookworm node --check recipe/spk/file-light/src/web/app.js
+
+  build:
+    name: build
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag must match the recipe version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          vers=$(sed -n 's/^SPK_VERS *= *//p' recipe/spk/file-light/Makefile)
+          rev=$(sed -n 's/^SPK_REV *= *//p' recipe/spk/file-light/Makefile)
+          [ "v$vers-$rev" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != v$vers-$rev"; exit 1; }
+      - name: Fetch spksrc and add the recipe
+        run: |
+          git init -q spksrc && cd spksrc
+          git fetch -q --depth 1 https://github.com/SynoCommunity/spksrc "$SPKSRC_REF"
+          git checkout -q FETCH_HEAD
+          cp -r ../recipe/spk/file-light spk/file-light
+      - name: Build (spksrc docker image)
+        run: |
+          docker run --rm -v "$PWD/spksrc:/spksrc" -w /spksrc/spk/file-light \
+            ghcr.io/synocommunity/spksrc:latest make arch-noarch-7.2
+          mkdir dist && cp spksrc/packages/file-light_noarch-dsm72_*.spk dist/
+          ls -l dist
+      - name: Check the package contents
+        run: |
+          mkdir chk && tar -xf dist/*.spk -C chk && tar -xzf chk/package.tgz -C chk
+          grep -q '^package="file-light"' chk/INFO
+          test -f chk/app/config && test -f chk/app/file-light.js && test -f chk/app/web/index.html
+          docker run --rm -v "$PWD/chk:/c" node:22-bookworm node --check /c/app/web/app.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spk
+          path: dist/*
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spk
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum *.spk | tee SHA256SUMS)
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            && gh release upload "$GITHUB_REF_NAME" dist/*.spk dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY" \
+            || gh release create "$GITHUB_REF_NAME" dist/*.spk dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+                 --title "File Light ${GITHUB_REF_NAME#v}" \
+                 --notes "Install: Package Center > Manual Install. Needs DSM 7.2 or later. One file for every CPU. Preview: tested on DSM 7.4 only. See CHANGELOG.md. Checksums in SHA256SUMS."
