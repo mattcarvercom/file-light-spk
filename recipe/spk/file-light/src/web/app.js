@@ -742,11 +742,12 @@
         } else { fallback(); }
     }
 
+    // File Station's own launch arguments (read from its onOpenDir): {opendir: path} opens a folder, {openfile: path} opens the folder holding a file
     function openInFileStation(node) {
-        var dir = node.isdir ? node.path : node.path.replace(/\/[^\/]*$/, "") || "/";
+        var arg = node.isdir ? { opendir: node.path } : { openfile: node.path };
         try {
-            window.parent.SYNO.SDS.AppLaunch("SYNO.SDS.App.FileStation3.Instance", { launchParam: { openDir: dir } });
-            flash("Opened " + dir + " in File Station");
+            window.parent.SYNO.SDS.AppLaunch("SYNO.SDS.App.FileStation3.Instance", arg);
+            flash("Opened " + node.path + " in File Station");
         } catch (e) { flash("File Station could not be opened from here"); }
     }
 
