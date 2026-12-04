@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-- First prototype: sunburst of shared folders built on File Station List and DirSize, breadcrumb, size list, rescan.
+- First release: ring chart of shared folders built on File Station List and DirSize, a sortable and resizable tree with ring-colored percent bars, breadcrumb, right-click menu (open in File Station, copy path), stoppable rescan with status bar, and colors that follow the DSM window.
