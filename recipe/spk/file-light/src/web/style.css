@@ -111,7 +111,7 @@ body.dragging #chart-wrap, body.dragging #tree { pointer-events: none; }
 @media (max-width: 700px) { #split { display: none; } #tree { flex: 1 1 50%; } }
 
 /* rescan icon: spins while a scan runs, click again to stop */
-@keyframes fl-spin { to { transform: rotate(-360deg); } }
+@keyframes fl-spin { to { transform: rotate(360deg); } }
 button.icon.spin svg { animation: fl-spin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
   button.icon.spin svg { animation-duration: 3s; }
