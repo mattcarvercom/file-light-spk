@@ -22,6 +22,19 @@ DSM 7.2 or later with File Station installed (a standard DSM package). Tested on
 
 ## Install
 
+### From Package Center (recommended)
+
+Add the package source once and DSM offers new versions as updates:
+
+1. In DSM open **Package Center > Settings > Package Sources** and choose **Add**.
+2. Name it anything and enter `https://mattcarvercom.github.io/packages/index.json`. It must be the `index.json` address.
+3. In the same Settings window, **Trust level** must allow publishers other than Synology.
+4. Open **Community**, find **File Light** and choose **Install**. DSM warns that the package is not from Synology; that is expected for every package that is not.
+
+The source also carries the other DSM packages from this account. How it works: [mattcarvercom/packages](https://github.com/mattcarvercom/packages).
+
+### Manual install
+
 Download the `.spk` from [Releases](https://github.com/mattcarvercom/file-light-spk/releases) (the `SHA256SUMS` file is next to it), then Package Center > **Manual Install** and leave **Run after installation** ticked. The package must be running: a stopped package hides its menu entry. Open **File Light** from the DSM main menu.
 
 ## Limits
