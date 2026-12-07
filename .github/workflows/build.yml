@@ -53,6 +53,7 @@ jobs:
       - name: Check the package contents
         run: |
           mkdir chk && tar -xf dist/*.spk -C chk && tar -xzf chk/package.tgz -C chk
+          for l in chs fre ger ita jpn ptb rus spn; do grep -q "^description_$l=\"" chk/INFO || { echo "missing description_$l in INFO"; exit 1; }; done
           grep -q '^package="file-light"' chk/INFO
           test -f chk/app/config && test -f chk/app/file-light.js && test -f chk/app/web/index.html
           docker run --rm -v "$PWD/chk:/c" node:22-bookworm node --check /c/app/web/app.js
