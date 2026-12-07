@@ -2,6 +2,8 @@
 
 # File Light for DSM
 
+> **Install from the package source:** [mattcarvercom.github.io/packages](https://mattcarvercom.github.io/packages/) has the setup steps and every package, with update notices in Package Center.
+
 A disk usage map for the DSM 7 desktop, in the spirit of Filelight and Baobab. Concentric rings show which folders take the space; the list beside them gives exact sizes. Click a folder to zoom in.
 
 ![File Light showing all shared folders](docs/file-light-window.png)
